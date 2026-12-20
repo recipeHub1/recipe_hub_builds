@@ -1,0 +1,131 @@
+# Builds an unsigned iOS app (.ipa) of recipe_hub_app for sideloading with
+# SideStore, and publishes it as a release of this repo.
+#
+# It runs here, not in recipe_hub_app, because this repo is public: GitHub's
+# standard runners (macOS too) are free for public repos, while the private
+# app repo pays $0.062 per macOS minute out of the org's monthly allowance.
+#
+# Run it: Actions -> "iOS sideload build" -> Run workflow. Pick the app branch.
+#
+# Settings -> Secrets and variables -> Actions, in THIS repo:
+#   Secret   APP_REPO_TOKEN  fine-grained token, resource owner recipeHub1,
+#                            only recipe_hub_app, Contents: Read-only
+#   Variable API_BASE_URL    (optional) backend URL baked into the app
+#
+# This repo is public, so its build logs and releases are too. The workflow
+# prints no secrets, and only people with write access can run it.
+
+name: iOS sideload build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "recipe_hub_app branch, tag or commit to build"
+        type: string
+        default: main
+      glass_probe:
+        description: "Diagnostic: outline each native glass view by what Flutter does to it (issue #86)"
+        type: boolean
+        default: false
+      glass_swap:
+        description: "Experiment: during a page change, swap the sliding page's glass instead of the page underneath (issue #86)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # publish the release in this repo
+
+concurrency:
+  group: ios-sideload
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out recipe_hub_app
+        uses: actions/checkout@v4
+        with:
+          repository: recipeHub1/recipe_hub_app
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.APP_REPO_TOKEN }}
+          persist-credentials: false
+
+      # Native Liquid Glass (GlassSurface on iOS 26+) needs the iOS 26 SDK.
+      # Without it the app still builds, but silently falls back to the
+      # Flutter-drawn glass, so stop instead.
+      - name: Use Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 26 on this runner. Installed:"; ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - run: flutter pub get
+
+      # Builds made in recipe_hub_app went up to build-9, and this repo's run
+      # numbers start again at 1. SideStore only updates to a higher build, so
+      # take the next number after the highest build-N release here.
+      - name: Pick the build number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(gh api "repos/${{ github.repository }}/releases?per_page=100" \
+            --jq '[.[].tag_name | select(test("^build-[0-9]+$")) | ltrimstr("build-") | tonumber] | max // 0')
+          echo "BUILD_NUMBER=$((LAST + 1))" >> "$GITHUB_ENV"
+
+      - name: Build unsigned app
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          GLASS_PROBE: ${{ inputs.glass_probe }}
+          GLASS_SWAP: ${{ inputs.glass_swap }}
+        run: |
+          # Every build gets a higher version, so SideStore sees it as an
+          # update: major.minor from pubspec.yaml, the patch is the build
+          # number. apps.json and the app use the same value.
+          MAJOR_MINOR=$(sed -nE 's/^version: *([0-9]+\.[0-9]+)\.[0-9]+.*/\1/p' pubspec.yaml)
+          VERSION="$MAJOR_MINOR.$BUILD_NUMBER"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          DEFINES=()
+          if [ -n "$API_BASE_URL" ]; then DEFINES+=("--dart-define=API_BASE_URL=$API_BASE_URL"); fi
+          if [ "$GLASS_PROBE" = "true" ]; then DEFINES+=("--dart-define=GLASS_PROBE=true"); fi
+          if [ "$GLASS_SWAP" = "true" ]; then DEFINES+=("--dart-define=GLASS_SWAP=top"); fi
+          flutter build ios --release --no-codesign \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" "${DEFINES[@]}"
+
+      - name: Package IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          (cd dist && zip -qry RecipeHub.ipa Payload)
+          cp ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png dist/icon.png
+
+      - name: Write SideStore source
+        env:
+          IPA_PATH: dist/RecipeHub.ipa
+          BUILDS_REPO: ${{ github.repository }}
+          TAG: build-${{ env.BUILD_NUMBER }}
+        run: python3 -I .github/scripts/make_sidestore_source.py > dist/apps.json
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ env.BUILD_NUMBER }}
+          name: Recipe Hub ${{ env.VERSION }} (${{ env.BUILD_NUMBER }})
+          body: Built from recipe_hub_app `${{ inputs.ref }}`${{ inputs.glass_probe && ', glass probe' || '' }}${{ inputs.glass_swap && ', glass swap experiment' || '' }}.
+          make_latest: true
+          files: |
+            dist/RecipeHub.ipa
+            dist/apps.json
+            dist/icon.png
