@@ -25,6 +25,10 @@ on:
         description: "Diagnostic: outline each native glass view by what Flutter does to it"
         type: boolean
         default: false
+      glass_swap:
+        description: "Experiment: during a page change, swap the sliding page's glass instead of the page underneath (app issue #86)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # to publish the release
@@ -80,6 +84,7 @@ jobs:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
           RUN_NUMBER: ${{ github.run_number }}
           GLASS_PROBE: ${{ inputs.glass_probe }}
+          GLASS_SWAP: ${{ inputs.glass_swap }}
         run: |
           # Every build gets a higher version, so SideStore sees it as an
           # update: major.minor from pubspec.yaml, the patch is the build number.
@@ -93,6 +98,7 @@ jobs:
           DEFINES=()
           if [ -n "$API_BASE_URL" ]; then DEFINES+=("--dart-define=API_BASE_URL=$API_BASE_URL"); fi
           if [ "$GLASS_PROBE" = "true" ]; then DEFINES+=("--dart-define=GLASS_PROBE=true"); fi
+          if [ "$GLASS_SWAP" = "true" ]; then DEFINES+=("--dart-define=GLASS_SWAP=top"); fi
           # Compilers quote source lines under an error, so the full output stays
           # on the runner. Only the "file:line: error: message" lines are shown.
           if ! flutter build ios --release --no-codesign \
