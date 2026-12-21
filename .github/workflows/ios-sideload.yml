@@ -1,0 +1,124 @@
+# Builds an unsigned iOS app (.ipa) from the private app repo and publishes it
+# here as a release for SideStore. It runs here because standard runners,
+# macOS included, are free for public repos.
+#
+# Run it: Actions -> "iOS sideload build" -> Run workflow, and give the app branch.
+#
+# THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
+# compiler output, don't upload logs or source as artifacts, and never add a
+# pull_request or pull_request_target trigger.
+#
+# Settings -> Secrets and variables -> Actions:
+#   Secret   APP_DEPLOY_KEY  private half of a read-only deploy key on the app repo
+#   Variable API_BASE_URL    (optional) backend URL baked into the app
+
+name: iOS sideload build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "App branch, tag or commit to build"
+        type: string
+        default: main
+      glass_probe:
+        description: "Diagnostic: outline each native glass view by what Flutter does to it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # to publish the release
+
+concurrency:
+  group: ios-sideload
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: builds
+          persist-credentials: false
+
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          repository: recipeHub1/recipe_hub_app
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          path: app
+          persist-credentials: false
+
+      # Native Liquid Glass (GlassSurface on iOS 26+) needs the iOS 26 SDK.
+      # Without it the app still builds, but silently falls back to the
+      # Flutter-drawn glass, so stop instead.
+      - name: Use Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 26 on this runner. Installed:"; ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - run: flutter pub get
+        working-directory: app
+
+      - name: Build unsigned app
+        working-directory: app
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          RUN_NUMBER: ${{ github.run_number }}
+          GLASS_PROBE: ${{ inputs.glass_probe }}
+        run: |
+          # Every build gets a higher version, so SideStore sees it as an
+          # update: major.minor from pubspec.yaml, the patch is the build number.
+          # Builds up to the 50s were numbered by the app repo's own workflow,
+          # so this one starts above them, at 101.
+          BUILD_NUMBER=$((RUN_NUMBER + 100))
+          MAJOR_MINOR=$(sed -nE 's/^version: *([0-9]+\.[0-9]+)\.[0-9]+.*/\1/p' pubspec.yaml)
+          VERSION="$MAJOR_MINOR.$BUILD_NUMBER"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          DEFINES=()
+          if [ -n "$API_BASE_URL" ]; then DEFINES+=("--dart-define=API_BASE_URL=$API_BASE_URL"); fi
+          if [ "$GLASS_PROBE" = "true" ]; then DEFINES+=("--dart-define=GLASS_PROBE=true"); fi
+          # Compilers quote source lines under an error, so the full output stays
+          # on the runner. Only the "file:line: error: message" lines are shown.
+          if ! flutter build ios --release --no-codesign \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" "${DEFINES[@]}" \
+            > "$RUNNER_TEMP/build.log" 2>&1; then
+            grep -iE '(^|[ :])error:' "$RUNNER_TEMP/build.log" | sort -u | head -50 || true
+            echo "::error::The build failed. Source lines are left out because this log is public."
+            exit 1
+          fi
+          echo "Built $VERSION"
+
+      - name: Package IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R app/build/ios/iphoneos/Runner.app dist/Payload/
+          (cd dist && zip -qry RecipeHub.ipa Payload)
+          cp app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png dist/icon.png
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA_PATH: dist/RecipeHub.ipa
+          BUILDS_REPO: ${{ github.repository }}
+        run: |
+          export TAG="build-$BUILD_NUMBER"
+          python3 -I builds/.github/scripts/make_sidestore_source.py > dist/apps.json
+          gh release create "$TAG" --repo "$BUILDS_REPO" --latest \
+            --title "Recipe Hub $VERSION ($BUILD_NUMBER)" --notes "" \
+            dist/RecipeHub.ipa dist/apps.json dist/icon.png
