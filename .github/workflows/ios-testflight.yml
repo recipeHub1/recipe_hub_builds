@@ -1,0 +1,167 @@
+# Builds a signed iOS app from the private app repo and uploads it to TestFlight.
+#
+# Run it: Actions -> "iOS TestFlight build" -> Run workflow, and give the app branch.
+#
+# It uses the test backend, so the builds are marked for internal testing only:
+# Apple doesn't let them reach external testers or the App Store.
+#
+# THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
+# compiler output, don't upload logs, the app or source as artifacts, and never
+# add a pull_request or pull_request_target trigger.
+#
+# Settings -> Secrets and variables -> Actions -> Secrets:
+#   APP_DEPLOY_KEY           read-only deploy key on the app repo (already used
+#                            by the sideload build)
+#   TESTFLIGHT_API_BASE_URL  https address of the test backend
+#   ASC_KEY_P8               contents of the App Store Connect API key file (.p8),
+#                            a team key with the Admin role
+#   ASC_KEY_ID               its key ID
+#   ASC_ISSUER_ID            the issuer ID shown with the team keys
+#   APPLE_TEAM_ID            team ID of the Apple Developer account
+#
+# Signing: the app is archived unsigned. Xcode signs it on export with a
+# distribution certificate that Apple keeps, so there is no certificate or
+# provisioning profile to store here. The key is only on the runner during that
+# last step, after everything from the app repo has run.
+
+name: iOS TestFlight build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "App branch, tag or commit to build"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false # an upload can't be taken back halfway
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check the settings
+        env:
+          APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          fail=0
+          check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
+          check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
+          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
+          check ASC_KEY_P8 "$ASC_KEY_P8"
+          check ASC_KEY_ID "$ASC_KEY_ID"
+          check ASC_ISSUER_ID "$ASC_ISSUER_ID"
+          check APPLE_TEAM_ID "$APPLE_TEAM_ID"
+          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
+            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
+          fi
+          if [ -n "$ASC_KEY_P8" ] && [[ "$ASC_KEY_P8" != *"BEGIN PRIVATE KEY"* ]]; then
+            echo "::error::ASC_KEY_P8 must be the whole .p8 file, with its BEGIN and END lines."; fail=1
+          fi
+          exit "$fail"
+
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          repository: recipeHub1/recipe_hub_app
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          path: app
+          persist-credentials: false
+
+      # Native Liquid Glass (GlassSurface on iOS 26+) needs the iOS 26 SDK.
+      # Without it the app still builds, but silently falls back to the
+      # Flutter-drawn glass, so stop instead.
+      - name: Use Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 26 on this runner. Installed:"; ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - run: flutter pub get
+        working-directory: app
+
+      - name: Build unsigned archive
+        working-directory: app
+        env:
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          # Apple refuses a build number it has seen. The attempt makes a
+          # re-run of the same run a new number too: 12.1, 12.2.
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          VERSION=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          # Compilers quote source lines under an error, so the full output stays
+          # on the runner. Only the "file:line: error: message" lines are shown.
+          if ! flutter build ipa --release --no-codesign \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" \
+            --dart-define=API_BASE_URL="$API_BASE_URL" \
+            > "$RUNNER_TEMP/build.log" 2>&1; then
+            grep -iE '(^|[ :])error:' "$RUNNER_TEMP/build.log" | sort -u | head -50 || true
+            echo "::error::The build failed. Source lines are left out because this log is public."
+            exit 1
+          fi
+          if [ ! -d build/ios/archive/Runner.xcarchive ]; then
+            echo "::error::Flutter made no archive."; exit 1
+          fi
+          echo "Built $VERSION ($BUILD_NUMBER)"
+
+      - name: Sign and upload to TestFlight
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          KEY="$RUNNER_TEMP/asc_key.p8"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$KEY")
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          if ! xcodebuild -exportArchive \
+            -archivePath app/build/ios/archive/Runner.xcarchive \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            > "$RUNNER_TEMP/export.log" 2>&1; then
+            grep -iE '(^|[ :])error:|^error ' "$RUNNER_TEMP/export.log" | sort -u | head -50 || true
+            echo "::error::Signing or uploading failed. See the lines above."
+            exit 1
+          fi
+          echo "Uploaded. Apple processes the build before it shows up in TestFlight."
