@@ -1,6 +1,6 @@
 # recipe_hub_builds
 
-Builds the Recipe Hub app: for iOS through SideStore or TestFlight, and for Android through Google Play. The app's source is in a private repo.
+Builds the Cookit app: for iOS through SideStore or TestFlight, and for Android through Google Play. The app's source is in a private repo.
 
 - **Make a build:** Actions → **iOS sideload build** → *Run workflow*, and give the app branch to build.
 - **SideStore source:** `https://github.com/recipeHub1/recipe_hub_builds/releases/latest/download/apps.json`
