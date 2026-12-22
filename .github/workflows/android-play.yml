@@ -5,7 +5,8 @@
 #
 # Run it: Actions -> "Android Play build" -> Run workflow, and give the app branch.
 #
-# It uses the test backend, so use these builds for testing only.
+# It uses the production backend, so the bundle can go to any track in the Play
+# Console.
 #
 # THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
 # compiler output, don't upload logs, the app or source as artifacts (anyone can
@@ -15,8 +16,8 @@
 # Settings -> Secrets and variables -> Actions -> Secrets:
 #   APP_DEPLOY_KEY             read-only deploy key on the app repo (already used
 #                              by the iOS builds)
-#   TESTFLIGHT_API_BASE_URL    https address of the test backend (already used by
-#                              the TestFlight build)
+#   TESTFLIGHT_API_BASE_URL    https address of the production backend (already used
+#                              by the TestFlight build)
 #   ANDROID_KEYSTORE_BASE64    the upload keystore file, as base64. The key's
 #                              alias must be "upload"
 #   ANDROID_KEYSTORE_PASSWORD  its password
@@ -55,25 +56,25 @@ jobs:
       - name: Check the settings
         env:
           APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           fail=0
           check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
           check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
-          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
           check ANDROID_KEYSTORE_BASE64 "$KEYSTORE_BASE64"
           check ANDROID_KEYSTORE_PASSWORD "$KEYSTORE_PASSWORD"
-          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
-            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
-          fi
           exit "$fail"
 
       - uses: actions/checkout@v4
         with:
           path: builds
           persist-credentials: false
+
+      - name: Check the backend
+        env:
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+        run: builds/.github/scripts/check_backend.sh
 
       - name: Check out the app
         uses: actions/checkout@v4

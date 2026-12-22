@@ -4,8 +4,8 @@ Builds the Cookit app: for iOS through SideStore or TestFlight, and for Android 
 
 - **Make a build:** Actions → **iOS sideload build** → *Run workflow*, and give the app branch to build.
 - **SideStore source:** `https://github.com/recipeHub1/recipe_hub_builds/releases/latest/download/apps.json`
-- **TestFlight build:** Actions → **iOS TestFlight build** → *Run workflow*. It uses the test backend and is for internal testers only. The secrets it needs are listed at the top of [`ios-testflight.yml`](.github/workflows/ios-testflight.yml).
-- **Android build:** Actions → **Android Play build** → *Run workflow*. It saves a signed `.aab` as a draft release, which you upload in the Play Console. It uses the test backend. Never publish the draft. The secrets it needs are listed at the top of [`android-play.yml`](.github/workflows/android-play.yml).
+- **TestFlight build:** Actions → **iOS TestFlight build** → *Run workflow*. It uses the production backend, and you choose who gets it in App Store Connect. The secrets it needs are listed at the top of [`ios-testflight.yml`](.github/workflows/ios-testflight.yml).
+- **Android build:** Actions → **Android Play build** → *Run workflow*. It saves a signed `.aab` as a draft release, which you upload in the Play Console. It uses the production backend. Never publish the draft. The secrets it needs are listed at the top of [`android-play.yml`](.github/workflows/android-play.yml).
 
 ## Crash reports
 

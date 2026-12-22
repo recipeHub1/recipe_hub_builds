@@ -2,8 +2,9 @@
 #
 # Run it: Actions -> "iOS TestFlight build" -> Run workflow, and give the app branch.
 #
-# It uses the test backend, so the builds are marked for internal testing only:
-# Apple doesn't let them reach external testers or the App Store.
+# It uses the production backend, so the builds can also go to external testers
+# and the App Store. An upload reaches nobody else by itself: you choose that in
+# App Store Connect.
 #
 # THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
 # compiler output, don't upload logs, the app or source as artifacts, and never
@@ -12,7 +13,8 @@
 # Settings -> Secrets and variables -> Actions -> Secrets:
 #   APP_DEPLOY_KEY           read-only deploy key on the app repo (already used
 #                            by the sideload build)
-#   TESTFLIGHT_API_BASE_URL  https address of the test backend
+#   TESTFLIGHT_API_BASE_URL  https address of the production backend (the
+#                            name is from when it was the test backend)
 #   ASC_KEY_P8               contents of the App Store Connect API key file (.p8),
 #                            a team key with the Admin role
 #   ASC_KEY_ID               its key ID
@@ -55,7 +57,6 @@ jobs:
       - name: Check the settings
         env:
           APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -64,14 +65,10 @@ jobs:
           fail=0
           check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
           check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
-          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
           check ASC_KEY_P8 "$ASC_KEY_P8"
           check ASC_KEY_ID "$ASC_KEY_ID"
           check ASC_ISSUER_ID "$ASC_ISSUER_ID"
           check APPLE_TEAM_ID "$APPLE_TEAM_ID"
-          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
-            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
-          fi
           if [ -n "$ASC_KEY_P8" ] && [[ "$ASC_KEY_P8" != *"BEGIN PRIVATE KEY"* ]]; then
             echo "::error::ASC_KEY_P8 must be the whole .p8 file, with its BEGIN and END lines."; fail=1
           fi
@@ -81,6 +78,11 @@ jobs:
         with:
           path: builds
           persist-credentials: false
+
+      - name: Check the backend
+        env:
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+        run: builds/.github/scripts/check_backend.sh
 
       - name: Check the key and the app in App Store Connect
         env:
@@ -179,7 +181,7 @@ jobs:
             <key>destination</key><string>upload</string>
             <key>signingStyle</key><string>automatic</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>testFlightInternalTestingOnly</key><true/>
+            <key>testFlightInternalTestingOnly</key><false/>
             <key>manageAppVersionAndBuildNumber</key><false/>
             <key>uploadSymbols</key><true/>
           </dict>
