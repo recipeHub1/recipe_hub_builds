@@ -21,8 +21,8 @@
 #
 # Signing: the app is archived unsigned. Xcode signs it on export with a
 # distribution certificate that Apple keeps, so there is no certificate or
-# provisioning profile to store here. The key is only on the runner during that
-# last step, after everything from the app repo has run.
+# provisioning profile to store here. The key is used before
+# anything from the app repo runs, to check it, and in that last step, after it.
 
 name: iOS TestFlight build
 
@@ -70,6 +70,19 @@ jobs:
             echo "::error::ASC_KEY_P8 must be the whole .p8 file, with its BEGIN and END lines."; fail=1
           fi
           exit "$fail"
+
+      - uses: actions/checkout@v4
+        with:
+          path: builds
+          persist-credentials: false
+
+      - name: Check the key and the app in App Store Connect
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUNDLE_ID: com.anthon.recipehub
+        run: python3 -I builds/.github/scripts/check_app_store_connect.py
 
       - name: Check out the app
         uses: actions/checkout@v4
