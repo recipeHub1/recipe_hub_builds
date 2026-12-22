@@ -12,7 +12,7 @@ Builds the Cookit app: for iOS through SideStore or TestFlight, and for Android 
 All three builds can send crashes and errors to [Sentry](https://sentry.io), with its data in the EU. It is off until the secrets are set.
 
 1. Make a Sentry organization. Choose **European Union (EU)** as the data storage location: it can't be changed later.
-2. Under *Settings → Security & Privacy*, turn on the setting that stops Sentry from storing IP addresses. Under *Advanced Data Scrubbing* add a rule: **Remove**, **Anything**, from `$user.geo.**`. The app's privacy policy promises both.
+2. In the organization's or the project's *Settings → Security & Privacy*, turn on the setting that stops Sentry from storing IP addresses. Under *Advanced Data Scrubbing* add a rule: **Remove**, **Anything**, from `$user.geo.**`. The app's privacy policy promises both.
 3. Make a project for **Flutter** and call it `cookit`.
 4. Add two secrets here, under *Settings → Secrets and variables → Actions*:
    - `SENTRY_DSN`: from the project's *Settings → Client Keys (DSN)*
