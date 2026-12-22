@@ -11,6 +11,8 @@
 # Settings -> Secrets and variables -> Actions:
 #   Secret   APP_DEPLOY_KEY  private half of a read-only deploy key on the app repo
 #   Variable API_BASE_URL    (optional) backend URL baked into the app
+#   Secrets  SENTRY_DSN, SENTRY_AUTH_TOKEN  (optional, both or none) turn on crash
+#                            reports. See "Crash reports" in the README
 
 name: iOS sideload build
 
@@ -27,6 +29,10 @@ on:
         default: false
       glass_swap:
         description: "Experiment: during a page change, swap the sliding page's glass instead of the page underneath (app issue #86)"
+        type: boolean
+        default: false
+      crash_test:
+        description: "Test crash reports: throw one error 5 seconds after the app starts"
         type: boolean
         default: false
 
@@ -78,6 +84,13 @@ jobs:
       - run: flutter pub get
         working-directory: app
 
+      - name: Set up crash reports
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          CRASH_TEST: ${{ inputs.crash_test }}
+        run: builds/.github/scripts/setup_crash_reports.sh app
+
       - name: Build unsigned app
         working-directory: app
         env:
@@ -102,13 +115,19 @@ jobs:
           # Compilers quote source lines under an error, so the full output stays
           # on the runner. Only the "file:line: error: message" lines are shown.
           if ! flutter build ios --release --no-codesign \
-            --build-name="$VERSION" --build-number="$BUILD_NUMBER" "${DEFINES[@]}" \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" "${DEFINES[@]}" ${CRASH_REPORT_FLAGS:-} \
             > "$RUNNER_TEMP/build.log" 2>&1; then
             grep -iE '(^|[ :])error:' "$RUNNER_TEMP/build.log" | sort -u | head -50 || true
             echo "::error::The build failed. Source lines are left out because this log is public."
             exit 1
           fi
           echo "Built $VERSION"
+
+      - name: Send debug symbols to Sentry
+        if: env.CRASH_REPORT_FLAGS != ''
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: builds/.github/scripts/upload_symbols.sh app "$VERSION" "$BUILD_NUMBER"
 
       - name: Package IPA
         run: |
