@@ -162,6 +162,9 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: builds/.github/scripts/upload_symbols.sh app "$VERSION" "$BUILD_NUMBER"
 
+      - name: Fix the names of the frameworks
+        run: builds/.github/scripts/fix_framework_ids.sh app/build/ios/archive/Runner.xcarchive
+
       - name: Sign and upload to TestFlight
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
