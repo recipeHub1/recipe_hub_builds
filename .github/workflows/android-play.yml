@@ -1,0 +1,144 @@
+# Builds the Android app from the private app repo as a signed app bundle (.aab)
+# for Google Play, and saves it here as a DRAFT release. Only people who can
+# write to this repo see drafts. Download the bundle there and upload it in the
+# Play Console.
+#
+# Run it: Actions -> "Android Play build" -> Run workflow, and give the app branch.
+#
+# It uses the test backend, so use these builds for testing only.
+#
+# THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
+# compiler output, don't upload logs, the app or source as artifacts (anyone can
+# download those), never publish the draft, and never add a pull_request or
+# pull_request_target trigger.
+#
+# Settings -> Secrets and variables -> Actions -> Secrets:
+#   APP_DEPLOY_KEY             read-only deploy key on the app repo (already used
+#                              by the iOS builds)
+#   TESTFLIGHT_API_BASE_URL    https address of the test backend (already used by
+#                              the TestFlight build)
+#   ANDROID_KEYSTORE_BASE64    the upload keystore file, as base64. The key's
+#                              alias must be "upload"
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#
+# Signing: Gradle signs with a debug key, which Google refuses. The last step
+# swaps that for the upload key, so nothing from the app repo runs with the key.
+
+name: Android Play build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "App branch, tag or commit to build"
+        type: string
+        default: main
+
+permissions:
+  contents: write # to save the draft release
+
+concurrency:
+  group: android-play
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check the settings
+        env:
+          APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          fail=0
+          check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
+          check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
+          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
+          check ANDROID_KEYSTORE_BASE64 "$KEYSTORE_BASE64"
+          check ANDROID_KEYSTORE_PASSWORD "$KEYSTORE_PASSWORD"
+          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
+            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
+          fi
+          exit "$fail"
+
+      - uses: actions/checkout@v4
+        with:
+          path: builds
+          persist-credentials: false
+
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          repository: recipeHub1/recipe_hub_app
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          path: app
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - run: flutter pub get
+        working-directory: app
+
+      - name: Build the app bundle
+        working-directory: app
+        env:
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # Google refuses a version code it has seen, and it must be a whole
+          # number. The last two digits are the attempt, so a re-run is new too.
+          VERSION_CODE=$((RUN_NUMBER * 100 + RUN_ATTEMPT))
+          VERSION=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # Compilers quote source lines under an error, so the full output stays
+          # on the runner. Only the "file:line: error: message" lines are shown.
+          if ! flutter build appbundle --release \
+            --build-name="$VERSION" --build-number="$VERSION_CODE" \
+            --dart-define=API_BASE_URL="$API_BASE_URL" \
+            > "$RUNNER_TEMP/build.log" 2>&1; then
+            grep -iE '(^|[ :])error:|^e: |What went wrong|^Execution failed' "$RUNNER_TEMP/build.log" | sort -u | head -50 || true
+            echo "::error::The build failed. Source lines are left out because this log is public."
+            exit 1
+          fi
+          echo "Built $VERSION ($VERSION_CODE)"
+
+      - name: Sign with the upload key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          if ! (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -di > "$KEYSTORE"); then
+            echo "::error::ANDROID_KEYSTORE_BASE64 isn't valid base64."; exit 1
+          fi
+          mkdir -p dist
+          builds/.github/scripts/sign_bundle.sh \
+            app/build/app/outputs/bundle/release/app-release.aab \
+            "dist/Cookit-$VERSION_CODE.aab" "$KEYSTORE"
+
+      - name: Save as a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDS_REPO: ${{ github.repository }}
+        run: |
+          gh release create "android-$VERSION_CODE" --repo "$BUILDS_REPO" --draft \
+            --title "Android $VERSION ($VERSION_CODE)" \
+            --notes "For the Play Console. Keep this as a draft: publishing it makes the app public." \
+            "dist/Cookit-$VERSION_CODE.aab" > /dev/null
+          echo "Saved. Find it under Releases in this repo, marked Draft."
