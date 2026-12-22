@@ -1,6 +1,6 @@
 # recipe_hub_builds
 
-Builds the Recipe Hub iOS app, and publishes it for SideStore or uploads it to TestFlight. The app's source is in a private repo.
+Builds the cookit iOS app, and publishes it for SideStore or uploads it to TestFlight. The app's source is in a private repo.
 
 - **Make a build:** Actions → **iOS sideload build** → *Run workflow*, and give the app branch to build.
 - **SideStore source:** `https://github.com/recipeHub1/recipe_hub_builds/releases/latest/download/apps.json`

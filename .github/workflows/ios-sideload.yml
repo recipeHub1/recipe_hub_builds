@@ -126,5 +126,5 @@ jobs:
           export TAG="build-$BUILD_NUMBER"
           python3 -I builds/.github/scripts/make_sidestore_source.py > dist/apps.json
           gh release create "$TAG" --repo "$BUILDS_REPO" --latest \
-            --title "Recipe Hub $VERSION ($BUILD_NUMBER)" --notes "" \
+            --title "cookit $VERSION ($BUILD_NUMBER)" --notes "" \
             dist/RecipeHub.ipa dist/apps.json dist/icon.png

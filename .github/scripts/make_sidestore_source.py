@@ -15,14 +15,14 @@ tag = os.environ["TAG"]
 releases = f"https://github.com/{repo}/releases"
 
 source = {
-    "name": "Recipe Hub builds",
+    "name": "cookit builds",
     "identifier": "com.anthon.recipehub.source",
     "apps": [
         {
-            "name": "Recipe Hub",
+            "name": "cookit",
             "bundleIdentifier": "com.anthon.recipehub",
-            "developerName": "Recipe Hub",
-            "localizedDescription": "Development builds of Recipe Hub.",
+            "developerName": "cookit",
+            "localizedDescription": "Development builds of cookit.",
             "iconURL": f"{releases}/download/{tag}/icon.png",
             "versions": [
                 {
