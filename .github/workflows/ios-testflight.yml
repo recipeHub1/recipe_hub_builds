@@ -2,8 +2,9 @@
 #
 # Run it: Actions -> "iOS TestFlight build" -> Run workflow, and give the app branch.
 #
-# It uses the test backend, so the builds are marked for internal testing only:
-# Apple doesn't let them reach external testers or the App Store.
+# Choose the backend when you run it. Builds for the test backend are marked for
+# internal testing only: Apple doesn't let them reach external testers or the App
+# Store. Builds for the production backend can go to both.
 #
 # THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
 # compiler output, don't upload logs, the app or source as artifacts, and never
@@ -13,6 +14,8 @@
 #   APP_DEPLOY_KEY           read-only deploy key on the app repo (already used
 #                            by the sideload build)
 #   TESTFLIGHT_API_BASE_URL  https address of the test backend
+#   PRODUCTION_API_BASE_URL  https address of the production backend, only needed
+#                            for production builds
 #   ASC_KEY_P8               contents of the App Store Connect API key file (.p8),
 #                            a team key with the Admin role
 #   ASC_KEY_ID               its key ID
@@ -33,6 +36,13 @@ on:
         description: "App branch, tag or commit to build"
         type: string
         default: main
+      backend:
+        description: "Backend the app talks to. Only production can go to external testers."
+        type: choice
+        options:
+          - test
+          - production
+        default: test
 
 permissions:
   contents: read
@@ -49,7 +59,6 @@ jobs:
       - name: Check the settings
         env:
           APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -58,14 +67,10 @@ jobs:
           fail=0
           check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
           check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
-          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
           check ASC_KEY_P8 "$ASC_KEY_P8"
           check ASC_KEY_ID "$ASC_KEY_ID"
           check ASC_ISSUER_ID "$ASC_ISSUER_ID"
           check APPLE_TEAM_ID "$APPLE_TEAM_ID"
-          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
-            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
-          fi
           if [ -n "$ASC_KEY_P8" ] && [[ "$ASC_KEY_P8" != *"BEGIN PRIVATE KEY"* ]]; then
             echo "::error::ASC_KEY_P8 must be the whole .p8 file, with its BEGIN and END lines."; fail=1
           fi
@@ -75,6 +80,13 @@ jobs:
         with:
           path: builds
           persist-credentials: false
+
+      - name: Choose the backend
+        env:
+          BACKEND: ${{ inputs.backend }}
+          TEST_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
+        run: builds/.github/scripts/choose_backend.sh
 
       - name: Check the key and the app in App Store Connect
         env:
@@ -118,7 +130,6 @@ jobs:
       - name: Build unsigned archive
         working-directory: app
         env:
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           # Apple refuses a build number it has seen. The attempt makes a
           # re-run of the same run a new number too: 12.1, 12.2.
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -145,6 +156,8 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Anything but production stays with internal testers.
+          INTERNAL_ONLY: ${{ inputs.backend != 'production' }}
         run: |
           KEY="$RUNNER_TEMP/asc_key.p8"
           trap 'rm -f "$KEY"' EXIT
@@ -158,7 +171,7 @@ jobs:
             <key>destination</key><string>upload</string>
             <key>signingStyle</key><string>automatic</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>testFlightInternalTestingOnly</key><true/>
+            <key>testFlightInternalTestingOnly</key><$INTERNAL_ONLY/>
             <key>manageAppVersionAndBuildNumber</key><false/>
             <key>uploadSymbols</key><true/>
           </dict>

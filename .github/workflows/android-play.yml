@@ -5,7 +5,9 @@
 #
 # Run it: Actions -> "Android Play build" -> Run workflow, and give the app branch.
 #
-# It uses the test backend, so use these builds for testing only.
+# Choose the backend when you run it. The draft's title says which one it uses.
+# Builds for the test backend may only go to Internal testing in the Play Console,
+# never to closed testing or production.
 #
 # THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
 # compiler output, don't upload logs, the app or source as artifacts (anyone can
@@ -17,6 +19,8 @@
 #                              by the iOS builds)
 #   TESTFLIGHT_API_BASE_URL    https address of the test backend (already used by
 #                              the TestFlight build)
+#   PRODUCTION_API_BASE_URL    https address of the production backend, only needed
+#                              for production builds
 #   ANDROID_KEYSTORE_BASE64    the upload keystore file, as base64. The key's
 #                              alias must be "upload"
 #   ANDROID_KEYSTORE_PASSWORD  its password
@@ -33,6 +37,13 @@ on:
         description: "App branch, tag or commit to build"
         type: string
         default: main
+      backend:
+        description: "Backend the app talks to. Only production may leave internal testing."
+        type: choice
+        options:
+          - test
+          - production
+        default: test
 
 permissions:
   contents: write # to save the draft release
@@ -49,25 +60,27 @@ jobs:
       - name: Check the settings
         env:
           APP_DEPLOY_KEY: ${{ secrets.APP_DEPLOY_KEY }}
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           fail=0
           check() { if [ -z "$2" ]; then echo "::error::The secret $1 is missing."; fail=1; fi; }
           check APP_DEPLOY_KEY "$APP_DEPLOY_KEY"
-          check TESTFLIGHT_API_BASE_URL "$API_BASE_URL"
           check ANDROID_KEYSTORE_BASE64 "$KEYSTORE_BASE64"
           check ANDROID_KEYSTORE_PASSWORD "$KEYSTORE_PASSWORD"
-          if [ -n "$API_BASE_URL" ] && [[ "$API_BASE_URL" != https://* ]]; then
-            echo "::error::TESTFLIGHT_API_BASE_URL must start with https://"; fail=1
-          fi
           exit "$fail"
 
       - uses: actions/checkout@v4
         with:
           path: builds
           persist-credentials: false
+
+      - name: Choose the backend
+        env:
+          BACKEND: ${{ inputs.backend }}
+          TEST_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
+        run: builds/.github/scripts/choose_backend.sh
 
       - name: Check out the app
         uses: actions/checkout@v4
@@ -95,7 +108,6 @@ jobs:
       - name: Build the app bundle
         working-directory: app
         env:
-          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
@@ -136,9 +148,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUILDS_REPO: ${{ github.repository }}
+          BACKEND: ${{ inputs.backend }}
         run: |
+          if [ "$BACKEND" = production ]; then
+            USE="It uses the production backend."
+          else
+            USE="It uses the test backend: upload it to Internal testing only."
+          fi
           gh release create "android-$VERSION_CODE" --repo "$BUILDS_REPO" --draft \
-            --title "Android $VERSION ($VERSION_CODE)" \
-            --notes "For the Play Console. Keep this as a draft: publishing it makes the app public." \
+            --title "Android $VERSION ($VERSION_CODE), $BACKEND backend" \
+            --notes "For the Play Console. $USE Keep this as a draft: publishing it makes the app public." \
             "dist/Cookit-$VERSION_CODE.aab" > /dev/null
           echo "Saved. Find it under Releases in this repo, marked Draft."
