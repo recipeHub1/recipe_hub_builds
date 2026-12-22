@@ -2,9 +2,9 @@
 #
 # Run it: Actions -> "iOS TestFlight build" -> Run workflow, and give the app branch.
 #
-# Choose the backend when you run it. Builds for the test backend are marked for
-# internal testing only: Apple doesn't let them reach external testers or the App
-# Store. Builds for the production backend can go to both.
+# It uses the production backend, so the builds can also go to external testers
+# and the App Store. An upload reaches nobody else by itself: you choose that in
+# App Store Connect.
 #
 # THE LOGS ARE PUBLIC, the app's source is not. Don't print source or raw
 # compiler output, don't upload logs, the app or source as artifacts, and never
@@ -13,9 +13,8 @@
 # Settings -> Secrets and variables -> Actions -> Secrets:
 #   APP_DEPLOY_KEY           read-only deploy key on the app repo (already used
 #                            by the sideload build)
-#   TESTFLIGHT_API_BASE_URL  https address of the test backend
-#   PRODUCTION_API_BASE_URL  https address of the production backend, only needed
-#                            for production builds
+#   TESTFLIGHT_API_BASE_URL  https address of the production backend (the
+#                            name is from when it was the test backend)
 #   ASC_KEY_P8               contents of the App Store Connect API key file (.p8),
 #                            a team key with the Admin role
 #   ASC_KEY_ID               its key ID
@@ -36,13 +35,6 @@ on:
         description: "App branch, tag or commit to build"
         type: string
         default: main
-      backend:
-        description: "Backend the app talks to. Only production can go to external testers."
-        type: choice
-        options:
-          - test
-          - production
-        default: test
 
 permissions:
   contents: read
@@ -81,12 +73,10 @@ jobs:
           path: builds
           persist-credentials: false
 
-      - name: Choose the backend
+      - name: Check the backend
         env:
-          BACKEND: ${{ inputs.backend }}
-          TEST_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
-          PRODUCTION_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
-        run: builds/.github/scripts/choose_backend.sh
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
+        run: builds/.github/scripts/check_backend.sh
 
       - name: Check the key and the app in App Store Connect
         env:
@@ -130,6 +120,7 @@ jobs:
       - name: Build unsigned archive
         working-directory: app
         env:
+          API_BASE_URL: ${{ secrets.TESTFLIGHT_API_BASE_URL }}
           # Apple refuses a build number it has seen. The attempt makes a
           # re-run of the same run a new number too: 12.1, 12.2.
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -156,8 +147,6 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Anything but production stays with internal testers.
-          INTERNAL_ONLY: ${{ inputs.backend != 'production' }}
         run: |
           KEY="$RUNNER_TEMP/asc_key.p8"
           trap 'rm -f "$KEY"' EXIT
@@ -171,7 +160,7 @@ jobs:
             <key>destination</key><string>upload</string>
             <key>signingStyle</key><string>automatic</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>testFlightInternalTestingOnly</key><$INTERNAL_ONLY/>
+            <key>testFlightInternalTestingOnly</key><false/>
             <key>manageAppVersionAndBuildNumber</key><false/>
             <key>uploadSymbols</key><true/>
           </dict>
