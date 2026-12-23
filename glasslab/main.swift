@@ -8,7 +8,7 @@ let variants: [Variant] = [
   .init(clear: false, dim: 0x80080B07, scrim: 0), .init(clear: false, dim: 0x99080B07, scrim: 0),
   .init(clear: false, dim: 0xB3080B07, scrim: 0),
   .init(clear: true, dim: 0xBF080B07, scrim: 0), .init(clear: true, dim: 0xCC080B07, scrim: 0),
-  .init(clear: true, dim: 0xD9080B07, scrim: 0),
+  .init(clear: true, dim: 0xDE080B07, scrim: 0),
 ]
 let backs: [UIColor] = [.white, UIColor(red: 0.96, green: 0.90, blue: 0.78, alpha: 1),
   UIColor(white: 0.87, alpha: 1), UIColor(white: 0.8, alpha: 1), UIColor(white: 0.5, alpha: 1), UIColor(white: 0.1, alpha: 1)]
