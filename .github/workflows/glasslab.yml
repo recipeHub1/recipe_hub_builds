@@ -36,5 +36,6 @@ jobs:
           xcrun simctl launch "$UDID" lab.glass
           sleep 8
           xcrun simctl io "$UDID" screenshot shot.png
-      - uses: actions/upload-artifact@v4
-        with: { name: shot, path: shot.png }
+      - run: |
+          sips -s format jpeg -s formatOptions 85 shot.png --out shot.jpg >/dev/null
+          echo "IMG-BEGIN"; base64 -b 1000 -i shot.jpg; echo "IMG-END"
