@@ -8,8 +8,12 @@ permissions:
   contents: read
 jobs:
   shots:
-    runs-on: macos-15
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - name: Check out the app
         uses: actions/checkout@v4
@@ -56,12 +60,12 @@ jobs:
             SIMCTL_CHILD_SHOT=$s SIMCTL_CHILD_SHOT_LANG=$lang SIMCTL_CHILD_SHOT_READY="$READY" \
               SIMCTL_CHILD_SHOT_PHOTOS="$PWD/app/test/store_shots/photos" \
               xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" > /dev/null
-            for i in $(seq 60); do [ -f "$READY" ] && break; sleep 1; done
+            for i in $(seq 120); do [ -f "$READY" ] && break; sleep 1; done
             echo "$lang $s: $(cat "$READY" 2>/dev/null || echo not ready)"
             xcrun simctl io "$UDID" screenshot "shots/ios-$lang-$s.png" 2> /dev/null
           done; done
       - uses: actions/upload-artifact@v4
         with:
-          name: shots
+          name: shots-${{ matrix.os }}
           path: shots
           retention-days: 1
