@@ -1,15 +1,25 @@
 import UIKit
 
 // Test sheet: system glass with different dimming, over light and dark backgrounds.
-struct Variant { let clear: Bool; let dim: CGFloat; let tint: CGFloat }
+struct Variant { let clear: Bool; let dim: UInt32; let w: CGFloat }
 let variants: [Variant] = [
-  .init(clear: true, dim: 0, tint: 0), .init(clear: true, dim: 0.35, tint: 0),
-  .init(clear: true, dim: 0.45, tint: 0), .init(clear: true, dim: 0.55, tint: 0),
-  .init(clear: true, dim: 0, tint: 0.5),
-  .init(clear: false, dim: 0, tint: 0), .init(clear: false, dim: 0.35, tint: 0),
+  .init(clear: true, dim: 0x00080B07, w: 44), .init(clear: true, dim: 0x99080B07, w: 44),
+  .init(clear: true, dim: 0xA6080B07, w: 44),
+  .init(clear: false, dim: 0x00080B07, w: 44), .init(clear: false, dim: 0x59080B07, w: 44),
+  .init(clear: false, dim: 0x59080B07, w: 110),
 ]
 let backs: [UIColor] = [.white, UIColor(red: 0.96, green: 0.90, blue: 0.78, alpha: 1),
-  UIColor(white: 0.75, alpha: 1), UIColor(white: 0.5, alpha: 1), UIColor(white: 0.1, alpha: 1)]
+  UIColor(white: 0.87, alpha: 1), UIColor(white: 0.8, alpha: 1), UIColor(white: 0.5, alpha: 1), UIColor(white: 0.1, alpha: 1)]
+private extension UIColor {
+  /// A Flutter colour (`Color.toARGB32`).
+  convenience init(argb: UInt32) {
+    self.init(
+      red: CGFloat((argb >> 16) & 0xFF) / 255,
+      green: CGFloat((argb >> 8) & 0xFF) / 255,
+      blue: CGFloat(argb & 0xFF) / 255,
+      alpha: CGFloat((argb >> 24) & 0xFF) / 255)
+  }
+}
 
 final class VC: UIViewController {
   override func viewDidLoad() {
@@ -22,10 +32,10 @@ final class VC: UIViewController {
     }
     for r in backs.indices {
       for (i, v) in variants.enumerated() {
-        let box = UIView(frame: CGRect(x: 8 + i * 54, y: 80 + r * 110 + 33, width: 44, height: 44))
+        let box = UIView(frame: CGRect(x: CGFloat(8 + i * 54), y: CGFloat(80 + r * 110 + 33), width: v.w, height: 44))
         box.overrideUserInterfaceStyle = .dark
         let dim = UIView(frame: box.bounds)
-        dim.backgroundColor = UIColor(white: 0, alpha: v.dim)
+        dim.backgroundColor = UIColor(argb: v.dim)
         dim.layer.cornerRadius = 22
         box.addSubview(dim)
         let glass = UIVisualEffectView(effect: nil)
@@ -33,7 +43,6 @@ final class VC: UIViewController {
         glass.clipsToBounds = true
         glass.layer.cornerRadius = 22
         let e = UIGlassEffect(style: v.clear ? .clear : .regular)
-        if v.tint > 0 { e.tintColor = UIColor(white: 0, alpha: v.tint) }
         glass.effect = e
         box.addSubview(glass)
         let icon = UIImageView(image: UIImage(systemName: "square.and.arrow.up"))
