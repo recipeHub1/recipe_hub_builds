@@ -1,3 +1,4 @@
+# Temporary, on this branch only: compiles the app and publishes nothing.
 # Builds an unsigned iOS app (.ipa) from the private app repo and publishes it
 # here as a release for SideStore. It runs here because standard runners,
 # macOS included, are free for public repos.
@@ -37,10 +38,10 @@ on:
         default: false
 
 permissions:
-  contents: write # to publish the release
+  contents: read
 
 concurrency:
-  group: ios-sideload
+  group: ios-compile-check
   cancel-in-progress: true
 
 jobs:
@@ -84,13 +85,6 @@ jobs:
       - run: flutter pub get
         working-directory: app
 
-      - name: Set up crash reports
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          CRASH_TEST: ${{ inputs.crash_test }}
-        run: builds/.github/scripts/setup_crash_reports.sh app
-
       - name: Build unsigned app
         working-directory: app
         env:
@@ -123,27 +117,3 @@ jobs:
           fi
           echo "Built $VERSION"
 
-      - name: Send debug symbols to Sentry
-        if: env.CRASH_REPORT_FLAGS != ''
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: builds/.github/scripts/upload_symbols.sh app "$VERSION" "$BUILD_NUMBER"
-
-      - name: Package IPA
-        run: |
-          mkdir -p dist/Payload
-          cp -R app/build/ios/iphoneos/Runner.app dist/Payload/
-          (cd dist && zip -qry RecipeHub.ipa Payload)
-          cp app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png dist/icon.png
-
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IPA_PATH: dist/RecipeHub.ipa
-          BUILDS_REPO: ${{ github.repository }}
-        run: |
-          export TAG="build-$BUILD_NUMBER"
-          python3 -I builds/.github/scripts/make_sidestore_source.py > dist/apps.json
-          gh release create "$TAG" --repo "$BUILDS_REPO" --latest \
-            --title "Cookit $VERSION ($BUILD_NUMBER)" --notes "" \
-            dist/RecipeHub.ipa dist/apps.json dist/icon.png
