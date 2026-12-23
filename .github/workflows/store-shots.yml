@@ -51,7 +51,7 @@ jobs:
           xcrun simctl install "$UDID" app/build/ios/iphonesimulator/Runner.app
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' app/build/ios/iphonesimulator/Runner.app/Info.plist)
           mkdir -p shots
-          for lang in sv en; do for s in 1-feed 2-recipe 3-week 4-shopping 5-event 6-search; do
+          for lang in sv en; do for s in 1-feed 2-recipe 3-week 4-shopping 5-event 6-search 7-review-card; do
             READY="$RUNNER_TEMP/ready"; rm -f "$READY"
             SIMCTL_CHILD_SHOT=$s SIMCTL_CHILD_SHOT_LANG=$lang SIMCTL_CHILD_SHOT_READY="$READY" \
               SIMCTL_CHILD_SHOT_PHOTOS="$PWD/app/test/store_shots/photos" \
