@@ -23,6 +23,11 @@ on:
         description: "App branch, tag or commit to build"
         type: string
         default: main
+      runner:
+        description: "Which Mac to build on. Try another when none is free"
+        type: choice
+        options: [macos-15, macos-26, macos-15-intel]
+        default: macos-15
       glass_probe:
         description: "Diagnostic: outline each native glass view by what Flutter does to it"
         type: boolean
@@ -40,12 +45,12 @@ permissions:
   contents: write # to publish the release
 
 concurrency:
-  group: ios-sideload
+  group: ios-sideload-${{ inputs.runner }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
